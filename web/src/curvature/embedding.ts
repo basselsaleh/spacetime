@@ -2,7 +2,7 @@
 // revolution in R³ with the same lengths. Mirrors crates/physics/src/embedding.rs
 // (see there for the math); ?selftest compares the two.
 
-/** A spatial slice from an inner edge (a horizon, or a center) outward. */
+/** A spatial slice from an inner edge (a horizon, a center, or a singularity) outward. */
 export interface Slice {
   /** f = 1/g_rr. */
   f(r: number): number;
@@ -11,23 +11,31 @@ export interface Slice {
   circ(r: number): number;
   dcirc(r: number): number;
   d2circ(r: number): number;
-  /** Inner edge r_in: a horizon (f = 0) or a center (R = 0). */
+  /** Inner edge r_in: a horizon (f = 0), a center (R = 0), or both (a singularity). */
   inner: number;
   /** Radii outside the inner edge where f′ jumps; integrals split there. */
   breaks: number[];
-  /** Gaussian curvature (overrides the metric formula, which is 0/0 at a center). */
+  /** Gaussian curvature (overrides the metric formula, which is 0/0 at a center; −∞ at a singularity). */
   curvature?(r: number): number;
 }
 
-/** Schwarzschild (M = 1): f = 1 − 2/r, R = r, inner edge at the horizon. Flamm's paraboloid. */
-export const schwarzschild: Slice = {
-  f: (r) => 1 - 2 / r,
-  df: (r) => 2 / (r * r),
+/** The black hole's horizon, r = 2 M. */
+export const HORIZON = 2;
+
+/**
+ * The Schwarzschild black hole (M = 1) on a slice of constant Kerr–Schild time,
+ * through the horizon down to the singularity: f = r/(r + 2), R = r, z = √(8r),
+ * K = −1/(r(r + 2)²), −∞ at the singularity.
+ */
+export const kerrSchild: Slice = {
+  f: (r) => r / (r + 2),
+  df: (r) => 2 / ((r + 2) * (r + 2)),
   circ: (r) => r,
   dcirc: () => 1,
   d2circ: () => 0,
-  inner: 2,
+  inner: 0,
   breaks: [],
+  curvature: (r) => -1 / (r * (r + 2) * (r + 2)),
 };
 
 /** Buchdahl's limit: no static star of mass M is smaller than 9/4 M. */
@@ -66,6 +74,8 @@ const GL_X = [0.1834346424956498, 0.525532409916329, 0.7966664774136267, 0.96028
 const GL_W = [0.362683783378362, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763];
 /** Largest sub-interval in u = √(r − r_in). */
 const MAX_DU = 0.05;
+/** How far below zero 1 − f R′² may round before it counts as not embeddable. */
+const EXCESS_TOLERANCE = 1e-12;
 
 /** Gaussian curvature from the metric: K = −(R′ f′/2 + R″ f)/R. */
 export function gaussianCurvature(s: Slice, r: number): number {
@@ -84,8 +94,9 @@ function integrate(s: Slice, ua: number, ub: number, acc: [number, number]) {
         const rr = s.inner + u * u;
         const f = s.f(rr);
         const dr = s.dcirc(rr);
-        const excess = 1 - f * dr * dr;
-        if (excess < 0) throw new Error(`not embeddable in R³ at r = ${rr}`);
+        const raw = 1 - f * dr * dr;
+        if (raw < -EXCESS_TOLERANCE) throw new Error(`not embeddable in R³ at r = ${rr}`);
+        const excess = Math.max(raw, 0);
         const invSqrtF = 1 / Math.sqrt(f);
         const dz = 2 * u * Math.sqrt(excess) * invSqrtF;
         const dd = 2 * u * invSqrtF;
@@ -131,19 +142,25 @@ export function profile(s: Slice, radii: ArrayLike<number>): Profile {
   return out;
 }
 
-/** Coordinate radius at circumferential radius `rho`, by interpolating a profile (R increasing). */
-export function radiusAtCirc(p: Profile, rho: number): number {
-  const c = p.circ;
-  if (rho <= c[0]) return p.r[0];
-  const last = c.length - 1;
-  if (rho >= c[last]) return p.r[last];
-  let lo = 0;
-  let hi = last;
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1;
-    if (c[mid] <= rho) lo = mid;
-    else hi = mid;
+/**
+ * Coordinate radius of the profile point nearest (ρ, z) in the meridian plane,
+ * interpolated along the nearest segment.
+ */
+export function radiusAt(p: Profile, rho: number, z: number): number {
+  let best = Infinity;
+  let r = p.r[0];
+  for (let i = 0; i + 1 < p.r.length; i++) {
+    const dx = p.circ[i + 1] - p.circ[i];
+    const dz = p.height[i + 1] - p.height[i];
+    const len2 = dx * dx + dz * dz;
+    const t = len2 > 0 ? Math.min(Math.max(((rho - p.circ[i]) * dx + (z - p.height[i]) * dz) / len2, 0), 1) : 0;
+    const ex = p.circ[i] + t * dx - rho;
+    const ez = p.height[i] + t * dz - z;
+    const d2 = ex * ex + ez * ez;
+    if (d2 < best) {
+      best = d2;
+      r = p.r[i] + t * (p.r[i + 1] - p.r[i]);
+    }
   }
-  const t = (rho - c[lo]) / (c[hi] - c[lo]);
-  return p.r[lo] + t * (p.r[hi] - p.r[lo]);
+  return r;
 }

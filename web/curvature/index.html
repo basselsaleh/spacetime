@@ -15,9 +15,8 @@
         <div class="row-grid">
           <span>Spacetime</span>
           <div class="toggle" id="spacetime">
-            <button data-s="schwarzschild" title="Space around a black hole, out from its horizon">Black hole</button>
-            <button data-s="bridge" title="The black hole's space joined at the horizon to a second copy">Bridge</button>
             <button data-s="star" title="Space inside and around a star of uniform density">Star</button>
+            <button data-s="schwarzschild" title="Space around and inside a black hole, down to its singularity">Black hole</button>
           </div>
         </div>
         <label class="row star-only" title="The star's mass in units of its radius (G = c = 1). The Sun is 2 × 10⁻⁶, a white dwarf about 10⁻⁴, a neutron star about 0.17; no static star exceeds 4/9 (Buchdahl's limit)">Mass M/R <input id="mass" type="range" min="0" max="1000" step="1" /><span id="mass-value"></span></label>
@@ -27,11 +26,16 @@
           <div class="toggle" id="grid">
             <button data-grid="cartesian" title="Lines of constant x and y">Cartesian</button>
             <button data-grid="polar" title="Circles of constant r, every 15° around">Polar</button>
-            <button data-grid="proper" title="Circles at equal proper distance from the horizon or center">Proper</button>
+            <button data-grid="proper" title="Circles at equal proper distance from the sheet's inner edge (the singularity or the star's center)">Proper</button>
           </div>
         </div>
-        <label class="row" title="The region the view frames; the sheet carries on, fading, far beyond it">View radius <input id="rmax" type="range" min="0" max="1000" step="1" /><span id="rmax-value"></span></label>
         <label class="check"><input id="curvature" type="checkbox" checked /> Color by curvature</label>
+        <label class="check"><input id="show-paths" type="checkbox" checked /> Paths of <span class="swatch light"></span> light and <span class="swatch matter"></span> matter</label>
+        <div id="path-controls">
+          <label class="row" title="How far off-center light and matter are aimed, coming in from far away (the impact parameter b)">Aim b <input id="aim" type="range" min="0" max="1000" step="1" /><span id="aim-value"></span></label>
+          <label class="row" title="Matter's speed far away, as a fraction of the speed of light. Light always moves at c">Speed v <input id="speed" type="range" min="10" max="95" step="1" /><span id="speed-value"></span></label>
+          <div id="path-info"></div>
+        </div>
         <div id="legend">
           <div class="bar"></div>
           <div class="ticks"></div>
@@ -40,30 +44,32 @@
         <div id="probe">Click the sheet to measure it there.</div>
         <details id="about">
           <summary>About this view</summary>
-          <p data-about="schwarzschild bridge">
-            Space around a black hole, at one moment, cut through the hole's equator. That slice of
-            space is curved, and this sheet is the shape a surface in ordinary 3D space needs so
-            that every distance measured along it matches the real distance in the slice
-            (Flamm's paraboloid, 1916).
+          <p data-about="schwarzschild">
+            Space around and inside a black hole, at one moment, cut through the hole's equator.
+            That slice of space is curved, and this sheet is the shape a surface in ordinary 3D
+            space needs so that every distance measured along it matches the real distance in the
+            slice.
           </p>
           <p data-about="schwarzschild">
             Near the hole there is more room between two circles than their circumferences
-            suggest: the grid squares stretch toward the center, and the sheet turns vertical at
-            the horizon (r = 2 M), where it ends. Far away it keeps going, ever flatter, fading out of view.
+            suggest: the grid squares stretch toward the center. Nothing special happens at the
+            horizon (the bright ring, at r = 2 M); the sheet passes smoothly through it. Inside (in black), it
+            narrows to a point at r = 0, the singularity (the dot), where the curvature becomes
+            infinite. Far away it keeps going, ever flatter, fading out of view.
           </p>
-          <p data-about="bridge">
-            The same sheet doesn't have to end at the horizon. The full solution continues it
-            through a throat into a second, identical sheet: another outside region, another
-            universe (Einstein and Rosen, 1935). The two join smoothly, with the throat as the
-            narrowest circle. It can't be crossed: the throat pinches off faster than light could
-            get through. Real black holes, formed from collapsing stars, have no second sheet.
+          <p data-about="schwarzschild">
+            Which "moment" you pick changes the picture. This one uses Kerr–Schild time, which
+            runs smoothly across the horizon. The usual Schwarzschild time can't: its slice ends at
+            the horizon (Flamm's paraboloid, 1916), or carries on into a second universe instead of
+            into the hole.
           </p>
           <p data-about="star">
             Space inside and around a star of uniform density, at one moment, cut through its
             center. The glowing ball marks where the star is; the sheet under it is the star's
             own interior space, a smooth bowl (a piece of a sphere) with no hole and no edge.
-            Outside the star the sheet is exactly the black hole's, the same well, because space
-            outside depends only on the mass.
+            Outside the star the sheet depends only on the mass. It is Flamm's paraboloid, the
+            slice at constant Schwarzschild time; the black hole view cuts a different moment, so
+            its well has a slightly different shape.
           </p>
           <p data-about="star">
             The curvature changes sign at the surface: inside, the bowl curves the same way in
@@ -73,13 +79,34 @@
             collapsing. The Sun's mass is two millionths of its radius, so its sheet is almost flat.
           </p>
           <p>
+            The two lines are paths through spacetime, drawn where they cross the sheet: light,
+            and matter moving at speed v far away, both aimed the same way (b off-center). The
+            dots move in time as a distant clock keeps it, so light pulls ahead. Slower matter
+            usually bends more: it spends longer near the mass.
+          </p>
+          <p data-about="schwarzschild">
+            Aim closer and a path falls through the horizon to the singularity: light inside
+            b = 3√3 M ≈ 5.2 M, slower matter from farther out. Just outside that, paths whirl
+            around the hole before escaping.
+          </p>
+          <p data-about="star">
+            The paths go through the star as if it were transparent (hide the star to see them
+            inside it). The heavier the star, the more they bend; near Buchdahl's limit light can
+            loop right around it.
+          </p>
+          <p>
+            A path isn't a straight line on the sheet, and nothing rolls downhill. Far from the
+            mass, only half of light's bending comes from the curved space shown here; the other
+            half comes from time running slower near the mass.
+          </p>
+          <p>
             Only the sheet's own geometry is physical: lengths along it and its curvature, colored
             here. Its height and the direction "down" mean nothing; it is not a rubber sheet that
             things roll into, and it shows space, not time. (Falling comes mostly from time running
             slower near the mass, which no picture of space can show.)
           </p>
           <p>
-            Click to measure a circle's circumference and its distance from the center or horizon.
+            Click to measure a circle's circumference and its distance from the sheet's inner edge.
             Drag to orbit, scroll to zoom, double-click to reset. Distances are in units of the mass M
             (for the star, of its radius R).
           </p>

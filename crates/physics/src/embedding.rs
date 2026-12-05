@@ -1,8 +1,8 @@
 //! Embedding diagrams (curvature app): a 2D slice of space drawn as a surface
 //! of revolution in Euclidean R³ with the same lengths.
 //!
-//! A slice t = const, θ = π/2 of a static, spherically symmetric spacetime has
-//! the metric
+//! The equatorial plane θ = π/2 of a slice t = const of a spherically
+//! symmetric spacetime has the metric
 //!
 //! ```text
 //! dl² = dr²/f(r) + R(r)² dφ²
@@ -17,12 +17,13 @@
 //! horizon (it vanishes there), which keeps the Gaussian curvature
 //! K = −(R′ f′/2 + R″ f)/R finite and exact at the horizon.
 //!
-//! Integrals run from the slice's inner edge r_in (a horizon, or the center of
-//! a star) in u = √(r − r_in). At a horizon f ~ (r − r₊), so dz/dr and the
-//! proper-distance integrand blow up like (r − r₊)^(−1/2); in u,
-//! dz/du = 2u √((1 − f R′²)/f) is finite. At a center the substitution is
-//! harmless. Integrals use composite 8-point Gauss–Legendre in u, which never
-//! evaluates at the endpoints, and split at the slice's breaks (a star's
+//! Integrals run from the slice's inner edge r_in (a horizon, a star's center,
+//! or the black hole's singularity) in u = √(r − r_in). Where f ~ (r − r_in)
+//! at the edge (a horizon, or the Kerr–Schild singularity, f ≈ r/2), dz/dr
+//! and the proper-distance integrand blow up like (r − r_in)^(−1/2); in u,
+//! dz/du = 2u √((1 − f R′²)/f) is finite. At a star's center (where dz/dr → 0)
+//! the substitution is harmless. Integrals use composite 8-point Gauss–Legendre
+//! in u, which never evaluates at the endpoints, and split at the slice's breaks (a star's
 //! surface, where f′ jumps), so the rule only ever sees smooth integrands.
 //!
 //! The web app mirrors this file in `web/src/curvature/embedding.ts`.
@@ -39,31 +40,40 @@ pub trait Slice {
     fn dcirc(&self, r: f64) -> f64;
     /// d²R/dr².
     fn d2circ(&self, r: f64) -> f64;
-    /// The inner edge r_in: a horizon (f = 0) or a center (R = 0).
+    /// The inner edge r_in: a horizon (f = 0), a center (R = 0), or both (a
+    /// singularity).
     fn inner(&self) -> f64;
     /// Radii outside the inner edge where f′ jumps; integrals split there.
     fn breaks(&self) -> Vec<f64> {
         Vec::new()
     }
     /// Gaussian curvature at r. The default is the metric formula, which is
-    /// 0/0 at a center; slices with a center override it.
+    /// 0/0 at a center; slices with a center override it (with −∞ at a
+    /// singularity).
     fn curvature(&self, r: f64) -> f64 {
         gaussian_curvature(self, r)
     }
 }
 
-/// Schwarzschild (M = 1): f = 1 − 2/r, R = r, inner edge at the horizon r = 2.
-/// Its embedding is Flamm's paraboloid. The Einstein–Rosen bridge is this
-/// sheet joined to its mirror image at the horizon (see [`flamm_meridian`]).
+/// The Schwarzschild black hole (M = 1) on a slice of constant Kerr–Schild
+/// (ingoing Eddington–Finkelstein) time, which stays spacelike through the
+/// horizon. With t_KS = t + 2 ln|r/2 − 1|, the slice's metric is
+///
+/// ```text
+/// dl² = (1 + 2/r) dr² + r² dφ²,   f = r/(r + 2),   R = r
+/// ```
+///
+/// so z = √(8r), from the singularity at r = 0 (where K = −1/(r(r + 2)²)
+/// diverges) out through the horizon at r = 2, where nothing special happens.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Schwarzschild;
+pub struct KerrSchild;
 
-impl Slice for Schwarzschild {
+impl Slice for KerrSchild {
     fn f(&self, r: f64) -> f64 {
-        1.0 - 2.0 / r
+        r / (r + 2.0)
     }
     fn df(&self, r: f64) -> f64 {
-        2.0 / (r * r)
+        2.0 / ((r + 2.0) * (r + 2.0))
     }
     fn circ(&self, r: f64) -> f64 {
         r
@@ -75,7 +85,11 @@ impl Slice for Schwarzschild {
         0.0
     }
     fn inner(&self) -> f64 {
-        2.0
+        0.0
+    }
+    /// −1/(r(r + 2)²), −∞ at the singularity.
+    fn curvature(&self, r: f64) -> f64 {
+        -1.0 / (r * (r + 2.0) * (r + 2.0))
     }
 }
 
@@ -141,7 +155,9 @@ impl Slice for Star {
     }
 }
 
-/// Flamm's paraboloid in closed form: z = √(8(r − 2)), height above the horizon.
+/// Flamm's paraboloid in closed form: z = √(8(r − 2)), height above the
+/// horizon: the static (Schwarzschild-time) slice outside a mass, used for the
+/// star's exterior. Unlike the Kerr–Schild slice, it ends at the horizon.
 pub fn flamm_height(r: f64) -> f64 {
     (8.0 * (r - 2.0)).sqrt()
 }
@@ -152,10 +168,16 @@ pub fn flamm_distance(r: f64) -> f64 {
     (r * (r - 2.0)).sqrt() + 2.0 * ((r / 2.0).sqrt() + (r / 2.0 - 1.0).sqrt()).ln()
 }
 
-/// Flamm's paraboloid as a meridian ρ(z) = 2 + z²/8, for z of either sign: the
-/// Einstein–Rosen bridge, both exterior sheets joined smoothly at the throat.
-pub fn flamm_meridian(z: f64) -> f64 {
-    2.0 + z * z / 8.0
+/// The Schwarzschild (a = 0) Kerr–Schild embedding in closed form: z = √(8r),
+/// height above the singularity.
+pub fn kerr_schild_height(r: f64) -> f64 {
+    (8.0 * r).sqrt()
+}
+
+/// Proper radial distance from the singularity on the Kerr–Schild slice, in
+/// closed form: √(r(r + 2)) + 2 asinh(√(r/2)).
+pub fn kerr_schild_distance(r: f64) -> f64 {
+    (r * (r + 2.0)).sqrt() + 2.0 * (r / 2.0).sqrt().asinh()
 }
 
 /// The uniform-density star's embedding height above its center, in closed
@@ -233,6 +255,9 @@ const GL_W: [f64; 4] = [
     0.101_228_536_290_376_3,
 ];
 
+/// How far below zero 1 − f R′² may round before the slice counts as not embeddable.
+pub const EXCESS_TOLERANCE: f64 = 1e-12;
+
 /// Largest sub-interval in u = √(r − r_in) for the composite rule.
 pub const MAX_DU: f64 = 0.05;
 
@@ -246,10 +271,13 @@ fn integrands<S: Slice>(s: &S, u: f64) -> Result<(f64, f64), EmbedError> {
     let r = s.inner() + u * u;
     let f = s.f(r);
     let dr = s.dcirc(r);
+    // Rounding where 1 − f R′² → 0 can leave a few ulps below zero; anything
+    // more is a real failure to embed.
     let excess = 1.0 - f * dr * dr;
-    if excess < 0.0 {
+    if excess < -EXCESS_TOLERANCE {
         return Err(EmbedError::NotEmbeddable { r });
     }
+    let excess = excess.max(0.0);
     let inv_sqrt_f = 1.0 / f.sqrt();
     Ok((2.0 * u * excess.sqrt() * inv_sqrt_f, 2.0 * u * inv_sqrt_f))
 }

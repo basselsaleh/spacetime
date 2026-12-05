@@ -60,15 +60,18 @@ Black hole lensing (`/lensing/`):
 
 Curvature (`/curvature/`):
 
-- `?s=schwarzschild|bridge|star` (default schwarzschild); for the star, `?m=0.167` (mass in
-  units of its radius, M/R, 0.01–4/9; default 1/6) and `?nostar` (hide the glowing ball). The
-  star view measures lengths in units of its radius R; the others in M
-- `?grid=cartesian|polar|proper` (default cartesian), `?rmax=30` (view radius: 6–150 M, default 30; for the star 2–50 R, default 5; the sheet
-  extends, fading, to 4× it)
-- `?probe=12`: measure the circle at r = 12 (in M, or R for the star; add `&lower` for the
-  bridge's lower sheet)
-- `?selftest`: the TypeScript embedding vs the Rust reference and the closed forms (Flamm's
-  paraboloid; the star at 2.25, 6 and 20 M)
+- `?s=star|schwarzschild` (default star; schwarzschild is the black hole, on a Kerr–Schild slice, with
+  lengths in M and a 30 M frame)
+- `?m=0.167`: the star's mass in units of its radius, M/R (0.01–4/9; default 1/6); lengths in
+  R, a 5 R frame. `?nostar` hides the star's glowing ball
+- `?grid=cartesian|polar|proper` (default cartesian); the sheet extends, fading, to 4× the frame
+- `?probe=12`: measure the circle at r = 12 (in M, or R for the star)
+- `?b=1.5`: aim (impact parameter) of the paths of light and matter, in R for the star
+  (0.05–4, default 1.5) or M for the black hole (1–20, default 10); `?v=0.5`: matter's speed far
+  away (0.1–0.95 c, default 0.5); `?nopaths` hides the paths
+- `?selftest`: the TypeScript embedding vs the Rust reference and the closed forms (the black
+  hole's z = √(8r); the star at 2.25, 6 and 20 M), and the TypeScript paths of light and matter
+  vs the Rust
 
 ## GPU self-tests and screenshots (headless Chrome on macOS)
 

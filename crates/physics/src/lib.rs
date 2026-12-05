@@ -11,6 +11,7 @@
 //! - [`geodesic`]: light rays around a Schwarzschild black hole (lensing app).
 //! - [`kerr`]: light rays around a spinning (Kerr) black hole (lensing app).
 //! - [`embedding`]: embedding diagrams of curved spatial slices (curvature app).
+//! - [`trajectory`]: paths of light and matter past a star or into a black hole (curvature app).
 //! - [`harmonics`]: spin-weighted spherical harmonics.
 //! - [`mode_table`]: GPU packing of a waveform, plus a CPU reference of the shader.
 //! - [`newtonian`]: Newtonian placeholder relations (drives the step 0 demo field).
@@ -25,6 +26,7 @@ pub mod newtonian;
 pub mod nrsur7dq4;
 pub mod quaternion;
 pub mod spline;
+pub mod trajectory;
 
 /// Crate version, exposed so the web app can show which physics build it loaded.
 pub fn version() -> &'static str {

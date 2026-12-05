@@ -8,7 +8,7 @@ uniform mat4 modelViewMatrix;
 in vec3 position;
 in vec3 normal;
 in vec2 aCoord; // coordinate Cartesian x = r cos φ, y = r sin φ
-in float aDist; // proper radial distance from the horizon
+in float aDist; // proper radial distance from the inner edge (singularity or center)
 in float aK;    // Gaussian curvature
 
 out vec3 vWorld;
