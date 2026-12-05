@@ -1,10 +1,14 @@
 // ?selftest: the app's TypeScript embedding (embedding.ts) against the Rust
 // reference (crates/physics/src/embedding.rs, through wasm) and against the
-// closed forms: Flamm's paraboloid (also the bridge's sheets), and the
-// uniform-density star at its smallest (Buchdahl's limit), a neutron-star-like
-// and a large radius. Radii run from the inner edge out to 100 M.
+// closed forms: the black hole on its Kerr–Schild slice (against z = √(8r)
+// from the singularity), and the uniform-density star at its smallest
+// (Buchdahl's limit), a neutron-star-like and a large radius. Radii run from the inner edge
+// out to 100 M. Then the paths of light and matter (geodesic.ts) against the
+// Rust (crates/physics/src/trajectory.rs): passing and falling into the hole,
+// passing and crossing stars.
 
-import { BUCHDAHL, type Slice, profile, schwarzschild, star } from "./embedding";
+import { BUCHDAHL, type Slice, kerrSchild, profile, star } from "./embedding";
+import { type Spacetime, trace } from "./geodesic";
 
 const TOLERANCE = 1e-9;
 
@@ -15,11 +19,27 @@ export interface SelfTestResult {
   /** Worst relative error vs the closed forms. */
   vsClosed: [number, number, number];
   samples: number;
+  /** Worst relative difference vs Rust over the paths' points (r, φ, t), and how many paths. */
+  paths: number;
+  pathCases: number;
 }
 
-/** |a − b| relative to max(|b|, floor). */
-const rel = (a: number, b: number, floor: number) => Math.abs(a - b) / Math.max(Math.abs(b), floor);
+const PATH_CASES: { s: Spacetime; b: number; v: number }[] = [
+  { s: { kind: "hole" }, b: 10, v: 1 },
+  { s: { kind: "hole" }, b: 10, v: 0.5 },
+  { s: { kind: "hole" }, b: 4, v: 1 },
+  { s: { kind: "hole" }, b: 7, v: 0.5 },
+  { s: { kind: "star", radius: 6 }, b: 9, v: 1 },
+  { s: { kind: "star", radius: 6 }, b: 9, v: 0.5 },
+  { s: { kind: "star", radius: 2.3 }, b: 1, v: 1 },
+  { s: { kind: "star", radius: 100 }, b: 50, v: 0.2 },
+];
 
+/** |a − b| relative to max(|b|, floor); 0 when equal (−∞ at the singularity). */
+const rel = (a: number, b: number, floor: number) => (a === b ? 0 : Math.abs(a - b) / Math.max(Math.abs(b), floor));
+
+const ksHeight = (r: number) => Math.sqrt(8 * r);
+const ksDistance = (r: number) => Math.sqrt(r * (r + 2)) + 2 * Math.asinh(Math.sqrt(r / 2));
 const flammHeight = (r: number) => Math.sqrt(8 * (r - 2));
 const flammDistance = (r: number) => Math.sqrt(r * (r - 2)) + 2 * Math.log(Math.sqrt(r / 2) + Math.sqrt(r / 2 - 1));
 
@@ -41,7 +61,7 @@ interface Case {
 }
 
 const CASES: Case[] = [
-  { name: "schwarzschild", param: 0, slice: schwarzschild, closed: (r) => [flammHeight(r), flammDistance(r), -1 / (r * r * r)] },
+  { name: "kerr-schild", param: 0, slice: kerrSchild, closed: (r) => [ksHeight(r), ksDistance(r), -1 / (r * (r + 2) * (r + 2))] },
   ...[BUCHDAHL, 6, 20].map((rs) => ({ name: "star", param: rs, slice: star(rs), closed: (r: number) => starClosed(rs, r) })),
 ];
 
@@ -74,6 +94,21 @@ export async function runCurvatureSelfTest(): Promise<SelfTestResult> {
       vsClosed[2] = Math.max(vsClosed[2], rel(ts.curvature[i], k, 0));
     }
   }
-  const pass = [...vsRust, ...vsClosed].every((e) => e < TOLERANCE);
-  return { pass, vsRust, vsClosed, samples };
+  let paths = 0;
+  for (const c of PATH_CASES) {
+    const r0 = 120 * (c.s.kind === "star" ? Math.max(1, c.s.radius / 6) : 1);
+    const ts = trace(c.s, c.b, c.v, r0);
+    const rust = wasm.curvaturePath(c.s.kind, c.s.kind === "star" ? c.s.radius : 0, c.b, c.v, r0);
+    const n = (rust.length - 1) / 3;
+    const fate = ["escaped", "captured", "unfinished"][rust[0]];
+    if (fate !== ts.fate || n !== ts.r.length) {
+      paths = Infinity;
+      continue;
+    }
+    for (let i = 0; i < n; i++) {
+      paths = Math.max(paths, rel(ts.r[i], rust[1 + i], 1), rel(ts.phi[i], rust[1 + n + i], 1), rel(ts.t[i], rust[1 + 2 * n + i], 1));
+    }
+  }
+  const pass = [...vsRust, ...vsClosed, paths].every((e) => e < TOLERANCE);
+  return { pass, vsRust, vsClosed, samples, paths, pathCases: PATH_CASES.length };
 }

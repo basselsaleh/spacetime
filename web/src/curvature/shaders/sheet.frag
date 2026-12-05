@@ -10,6 +10,7 @@ uniform float u_spacing;    // line spacing in M (major lines every 5)
 uniform bool u_curvature;   // tint by K
 uniform float u_k0;         // the log scale's linear width
 uniform float u_kmax;       // |K| at full tint
+uniform float u_dark;       // coordinate r inside which the sheet is black (the horizon; 0 for none)
 uniform vec2 u_fade;        // fade from u_fade.x to u_fade.y (distance from the axis)
 uniform vec3 u_base;
 uniform vec3 u_neg;
@@ -60,6 +61,9 @@ void main() {
     float t = sign(vK) * log(1.0 + abs(vK) / u_k0) / log(1.0 + u_kmax / u_k0);
     base = mix(u_base, vK < 0.0 ? u_neg : u_pos, 0.85 * clamp(abs(t), 0.0, 1.0));
   }
+
+  // Inside the horizon: black under the grid, in place of the curvature tint.
+  if (length(vCoord) < u_dark) base = vec3(0.0);
 
   vec3 n = normalize(vNormal);
   vec3 v = normalize(u_eye - vWorld);

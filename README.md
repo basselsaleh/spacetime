@@ -24,7 +24,8 @@ How matter curves space, made visible. A slice of space around a mass is drawn a
 sheet with a grid on it, shaped so that every distance measured along the sheet matches the real
 distance in curved space (an embedding diagram).
 
-See how space is warped by a **star**, a **black hole**, and an **Einstein-Rosen bridge**.
+See how space is warped by a **star** and a **black hole**, through its horizon down to the singularity,
+and how light and matter are deflected passing through it.
 
 ## Black hole lensing
 

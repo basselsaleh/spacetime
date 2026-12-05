@@ -5,7 +5,7 @@ use spacetime_physics::binary::Binary;
 use spacetime_physics::harmonics::spin_weighted_ylm_theta;
 use spacetime_physics::mode_table::{FRAME_ROWS, ModeTable, equatorial_peak_22};
 use spacetime_physics::nrsur7dq4::{Nrsur7dq4, Params, Remnant, Waveform};
-use spacetime_physics::{embedding, geodesic, kerr};
+use spacetime_physics::{embedding, geodesic, kerr, trajectory};
 use wasm_bindgen::prelude::*;
 
 /// Version of the physics crate this module was built from.
@@ -360,12 +360,12 @@ pub fn lens_shadow_edge(cam: &[f64], a: f64, n: usize) -> Vec<f64> {
 
 /// Curvature self-test reference: the embedding of a slice at `radii`
 /// (increasing, outside the inner edge), as flat `[height..., distance..., curvature...]`.
-/// `slice` is `"schwarzschild"` (also the bridge's sheets) or `"star"` with
-/// `param` its radius r_s (> 2 M).
+/// `slice` is `"kerr-schild"` (the black hole on a Kerr–Schild slice; `param`
+/// unused), or `"star"` with `param` its radius r_s (> 2 M).
 #[wasm_bindgen(js_name = curvatureProfile)]
 pub fn curvature_profile(slice: &str, param: f64, radii: &[f64]) -> Result<Vec<f64>, JsError> {
     let p = match slice {
-        "schwarzschild" => embedding::profile(&embedding::Schwarzschild, radii),
+        "kerr-schild" => embedding::profile(&embedding::KerrSchild, radii),
         "star" => {
             let star = embedding::Star::new(param)
                 .ok_or_else(|| JsError::new("star radius must exceed 2 M"))?;
@@ -375,4 +375,36 @@ pub fn curvature_profile(slice: &str, param: f64, radii: &[f64]) -> Result<Vec<f
     }
     .map_err(|e| JsError::new(&e.to_string()))?;
     Ok([p.height, p.distance, p.curvature].concat())
+}
+
+/// Curvature self-test reference: the path of light (`v` = 1) or matter (`v` < 1)
+/// with impact parameter `b`, from radius `r0`, as flat
+/// `[fate, r..., phi..., t...]` (fate 0 escaped, 1 captured, 2 unfinished).
+/// `spacetime` is `"hole"`, or `"star"` with `radius` its radius r_s (> 2 M).
+#[wasm_bindgen(js_name = curvaturePath)]
+pub fn curvature_path(
+    spacetime: &str,
+    radius: f64,
+    b: f64,
+    v: f64,
+    r0: f64,
+) -> Result<Vec<f64>, JsError> {
+    let s = match spacetime {
+        "hole" => trajectory::Spacetime::Hole,
+        "star" if radius > 2.0 => trajectory::Spacetime::Star { radius },
+        "star" => return Err(JsError::new("star radius must exceed 2 M")),
+        _ => return Err(JsError::new("spacetime must be hole or star")),
+    };
+    let p = trajectory::trace(s, b, v, r0);
+    let fate = match p.fate {
+        trajectory::Fate::Escaped => 0.0,
+        trajectory::Fate::Captured => 1.0,
+        trajectory::Fate::Unfinished => 2.0,
+    };
+    let mut out = Vec::with_capacity(1 + 3 * p.r.len());
+    out.push(fate);
+    out.extend(p.r);
+    out.extend(p.phi);
+    out.extend(p.t);
+    Ok(out)
 }
