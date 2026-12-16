@@ -1,9 +1,11 @@
 // Black hole lensing app: an orbit camera around a black hole in front of a
-// procedural sky, every pixel ray-traced exactly (lens.ts).
-// URL options: ?r=<distance in M>, ?fov=<degrees>, ?a=<spin a/M>, ?selftest, ?lensbench.
+// procedural sky, with a glowing accretion disk, every pixel ray-traced exactly (lens.ts).
+// URL options: ?r=<distance in M>, ?fov=<degrees>, ?a=<spin a/M>, ?disk=0, ?rout=<M>, ?temp=<K>,
+// ?selftest, ?lensbench.
 
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { DISK_R_MAX, isco } from "./disk";
 import { Lens } from "./lens";
 import { runLensBenchmark, runLensSelfTest } from "./selftest";
 import { horizonRadius, shadowEdge, shadowExtent } from "./shadow";
@@ -31,7 +33,9 @@ async function main() {
     const verdict =
       `SELFTEST ${r.pass ? "PASS" : "FAIL"}: max escape-direction error = ${r.worst.toExponential(2)} rad ` +
       `over ${r.rays} rays, ${r.skipped} near-critical skipped, ${r.mismatches} capture mismatches, ` +
-      `shadow readout vs Rust ${r.readoutError.toExponential(1)} rad ` +
+      `shadow readout vs Rust ${r.readoutError.toExponential(1)} rad; ` +
+      `disk: max error ${r.disk.worst.toExponential(2)} (radius, redshift) over ${r.disk.hits} hits ` +
+      `(${r.disk.lensed} lensed), ${r.disk.mismatches} mismatches, temperature vs Rust ${r.disk.temperatureError.toExponential(1)} ` +
       `(per view: ${r.perView.map((e) => `${e.label} ${e.worst.toExponential(1)}`).join(", ")})`;
     document.title = verdict;
     status.textContent = verdict;
@@ -41,6 +45,11 @@ async function main() {
 
   let spin = url.has("a") ? Math.min(Math.max(Number(url.get("a")) || 0, 0), SPIN_MAX) : 0;
   lens.spin = spin;
+  const option = (name: string, lo: number, hi: number, fallback: number) =>
+    url.has(name) ? Math.min(Math.max(Number(url.get(name)) || fallback, lo), hi) : fallback;
+  lens.disk = url.get("disk") !== "0";
+  lens.diskOuter = option("rout", 10, DISK_R_MAX, lens.diskOuter);
+  lens.diskPeakT = option("temp", 2000, 40000, lens.diskPeakT);
 
   const fov0 = url.has("fov") ? Math.min(Math.max(Number(url.get("fov")), 20), 140) : 60;
   const camera = new THREE.PerspectiveCamera(fov0, 1, 0.1, 1e4);
@@ -104,6 +113,16 @@ async function main() {
     else u.searchParams.delete("a");
     history.replaceState(null, "", u);
   });
+  // Disk on/off, kept in the URL as ?disk=0 (left out when on).
+  const diskBox = $<HTMLInputElement>("disk");
+  diskBox.checked = lens.disk;
+  diskBox.addEventListener("change", () => {
+    lens.disk = diskBox.checked;
+    const u = new URL(window.location.href);
+    if (lens.disk) u.searchParams.delete("disk");
+    else u.searchParams.set("disk", "0");
+    history.replaceState(null, "", u);
+  });
   canvas.addEventListener("dblclick", () => {
     camera.position.copy(DEFAULT_DIR).multiplyScalar(R_DEFAULT);
     controls.target.set(0, 0, 0);
@@ -125,14 +144,15 @@ async function main() {
     fovLabel.textContent = `${Math.round(camera.fov)}°`;
     spinLabel.textContent = spin.toFixed(3);
     const eye: [number, number, number] = [camera.position.x, camera.position.y, camera.position.z];
-    const key = `${eye.map((v) => v.toFixed(3)).join()},${spin}`;
+    const key = `${eye.map((v) => v.toFixed(3)).join()},${spin},${lens.disk}`;
     if (key !== readoutKey) {
       readoutKey = key;
       const rPlus = horizonRadius(spin);
       const { width, height } = shadowExtent(shadowEdge(eye, spin, 400), eye);
       info.textContent =
         `Shadow ${deg(width).toFixed(1)}° wide × ${deg(height).toFixed(1)}° tall\n` +
-        `Horizon radius ${rPlus.toFixed(3)} M · ${(r / rPlus).toFixed(1)} of them away`;
+        `Horizon radius ${rPlus.toFixed(3)} M · ${(r / rPlus).toFixed(1)} of them away` +
+        (lens.disk ? `\nDisk from ${isco(spin).toFixed(2)} M to ${lens.diskOuter} M` : "");
     }
 
     frames++;

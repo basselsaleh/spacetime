@@ -1,7 +1,7 @@
 // Procedural sky on the celestial sphere at infinity: stars in three layers, a
 // Milky-Way-like band with dust lanes, faint nebulae and a few galaxies.
-// `sky(d, pixelAngle)` returns the color seen in unit direction d (black hole
-// rest frame, +z up); pixelAngle is the angular size of a pixel, so stars are
+// `sky(d, pixelAngle)` returns the light seen in unit direction d (black hole
+// rest frame, +z up), before the final soft saturation; pixelAngle is the angular size of a pixel, so stars are
 // never drawn smaller than about one pixel.
 precision highp float;
 precision highp int;
@@ -122,6 +122,5 @@ vec3 sky(vec3 d, float pixelAngle) {
   col += starLayer(d, 70.0, 0.45, 1.3, 0.0012, 2.0, pixelAngle);
   col += starLayer(d, 180.0, 0.35, 0.5, 0.0008, 3.0, pixelAngle);
 
-  // Soft saturation.
-  return 1.0 - exp(-col * 1.4);
+  return col;
 }

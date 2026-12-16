@@ -5,7 +5,7 @@ use spacetime_physics::binary::Binary;
 use spacetime_physics::harmonics::spin_weighted_ylm_theta;
 use spacetime_physics::mode_table::{FRAME_ROWS, ModeTable, equatorial_peak_22};
 use spacetime_physics::nrsur7dq4::{Nrsur7dq4, Params, Remnant, Waveform};
-use spacetime_physics::{embedding, geodesic, kerr, trajectory};
+use spacetime_physics::{disk, embedding, geodesic, kerr, trajectory};
 use wasm_bindgen::prelude::*;
 
 /// Version of the physics crate this module was built from.
@@ -355,6 +355,42 @@ pub fn lens_shadow_edge(cam: &[f64], a: f64, n: usize) -> Vec<f64> {
     kerr::shadow_edge([cam[0], cam[1], cam[2]], a, n)
         .into_iter()
         .flatten()
+        .collect()
+}
+
+/// Accretion-disk self-test reference: for a camera at `cam` around a hole of
+/// spin `a` with a disk from the ISCO to `r_out`, and ray directions `dirs`
+/// (flat x, y, z, ...), returns flat `[r, g, crossing, hit, ...]`: the radius
+/// where each ray meets the disk, the redshift factor g there and how many
+/// times the ray crossed the disk's plane before; or zeros if it misses.
+#[wasm_bindgen(js_name = lensDiskHits)]
+pub fn lens_disk_hits(cam: &[f64], a: f64, r_out: f64, dirs: &[f64]) -> Vec<f64> {
+    let cam = [cam[0], cam[1], cam[2]];
+    let r_in = disk::isco(a);
+    dirs.as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|d| match disk::first_hit(cam, a, *d, r_in, r_out) {
+            Some(h) => [h.r, h.g, h.order as f64, 1.0],
+            None => [0.0; 4],
+        })
+        .collect()
+}
+
+/// The disk's inner edge (ISCO) for spin `a`.
+#[wasm_bindgen(js_name = diskInnerRadius)]
+pub fn disk_inner_radius(a: f64) -> f64 {
+    disk::isco(a)
+}
+
+/// The disk's temperature at `radii`, relative to the peak of the disk around
+/// a hole without spin, at the same accretion rate.
+#[wasm_bindgen(js_name = diskTemperatures)]
+pub fn disk_temperatures(a: f64, radii: &[f64]) -> Vec<f64> {
+    let peak = disk::peak_flux(0.0);
+    radii
+        .iter()
+        .map(|&r| (disk::flux(a, r) / peak).powf(0.25))
         .collect()
 }
 

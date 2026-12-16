@@ -54,9 +54,12 @@ Black hole lensing (`/lensing/`):
 
 - `?r=40` (distance, 3.5–300 M; default 40), `?fov=60` (degrees; default 60)
 - `?a=0.9`: spin a/M (0–0.998; default 0)
+- `?disk=0`: no accretion disk; `?rout=20`: its outer radius (10–60 M; default 20); `?temp=4500`:
+  its displayed peak temperature at spin 0 (2000–40000 K; default 4500)
 - `?selftest`: GPU escape directions vs the Rust reference, at spin 0 (both integrators) and at
-  spins 0.5 and 0.998
-- `?lensbench`: GPU timing at spins 0 (both integrators), 0.5 and 0.998 (needs real time)
+  spins 0.5 and 0.998; and where rays hit the disk, with the redshift there
+- `?lensbench`: GPU timing at spins 0 (both integrators), 0.5 and 0.998, and with the disk at 0 and
+  0.998 (needs real time)
 
 Curvature (`/curvature/`):
 
