@@ -84,6 +84,11 @@ export class ReducedPass {
     }
   }
 
+  /** The last frame `render` drew, at the reduced resolution. */
+  get texture(): THREE.Texture | null {
+    return this.target?.texture ?? null;
+  }
+
   private ensureTarget(w: number, h: number): THREE.WebGLRenderTarget {
     if (!this.target || this.target.width !== w || this.target.height !== h) {
       this.target?.dispose();

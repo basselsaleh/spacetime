@@ -14,6 +14,7 @@ const R_MIN = 3.5; // M; outside the photon sphere (r = 3) at spin 0, and the er
 const SPIN_MAX = 0.998; // Thorne's limit
 const R_MAX = 300;
 const R_DEFAULT = 40;
+const DISK_SPEED = 10; // M of time per second: the inner edge goes around in about 9 s at spin 0
 const DEFAULT_DIR = new THREE.Vector3(0, -20, 3).normalize();
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const deg = (rad: number) => (rad * 180) / Math.PI;
@@ -133,9 +134,14 @@ async function main() {
   let readoutKey = "";
   let frames = 0;
   let since = performance.now();
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let last = performance.now();
   const frame = () => {
     resize();
     controls.update();
+    const t = performance.now();
+    if (!still.matches) lens.time += (Math.min(t - last, 100) / 1000) * DISK_SPEED;
+    last = t;
     lens.render(renderer, camera, canvas.clientWidth, canvas.clientHeight);
 
     const r = camera.position.length();

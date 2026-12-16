@@ -48,6 +48,11 @@ float hermiteRoot(float p0, float m0, float p1, float m1) {
   return s;
 }
 
+// Angle the last ray swept around the hole. Past SWEEP_FINE the images are
+// squeezed thinner than a pixel, and main() takes more samples.
+float raySweep;
+#define SWEEP_FINE (1.6 * PI)
+
 float acc(float u) { return 3.0 * u * u - u; }
 
 float hermite(float p0, float m0, float p1, float m1, float s) {
@@ -81,6 +86,7 @@ int trace(vec3 p, vec3 d, out vec3 dir) {
   float lz = -b * (n.x * t.y - n.y * t.x);
   float du = -u * g * c / s;
   float phi = 0.0;
+  raySweep = 0.0;
   for (int i = 0; i < MAX_STEPS; i++) {
     // Step in φ: 0.02 normally, smaller when u is heading quickly to 0 (near-radial rays).
     float h = clamp(0.5 * u / max(abs(du), 1e-6), 0.002, 0.02);
@@ -91,7 +97,7 @@ int trace(vec3 p, vec3 d, out vec3 dir) {
     float u1 = u + h / 6.0 * (k1u + 2.0 * k2u + 2.0 * k3u + k4u);
     float du1 = du + h / 6.0 * (k1v + 2.0 * k2v + 2.0 * k3v + k4v);
     if (phi + h >= phiDisk) {
-      if (crossDisk(hermite(u, du * h, u1, du1 * h, (phiDisk - phi) / h), lz, g)) return 0;
+      if (crossDisk(hermite(u, du * h, u1, du1 * h, (phiDisk - phi) / h), cos(phiDisk) * n.xy + sin(phiDisk) * t.xy, lz, g)) return 0;
       phiDisk += PI;
     }
     if (u1 >= 0.5) return 0;
@@ -103,6 +109,7 @@ int trace(vec3 p, vec3 d, out vec3 dir) {
     u = u1;
     du = du1;
     phi += h;
+    raySweep = phi;
   }
   return 0;
 }
@@ -163,6 +170,7 @@ int traceKerr(vec3 p, vec3 d, out vec3 dir) {
   vec3 m = er;
   vec3 dm = pth * eth + lOverSin * eph;
   float chi = 0.0;
+  raySweep = 0.0;
   float uPlus = 1.0 / (1.0 + sqrt(1.0 - s * s));
   for (int i = 0; i < MAX_STEPS; i++) {
     float rate = max(length(dm), 1.0);
@@ -185,7 +193,11 @@ int traceKerr(vec3 p, vec3 d, out vec3 dir) {
     if (u_disk && (m.z > 0.0) != (m1.z > 0.0)) {
       float sgn = m.z > 0.0 ? 1.0 : -1.0;
       float t = hermiteRoot(sgn * m.z, sgn * dm.z * h, sgn * m1.z, sgn * dm1.z * h);
-      if (crossDisk(hermite(u, du * h, u1, du1 * h, t), -kL, e)) return 0;
+      vec2 at = vec2(hermite(m.x, dm.x * h, m1.x, dm1.x * h, t), hermite(m.y, dm.y * h, m1.y, dm1.y * h, t));
+      float ca = hermite(chi, psi * h, chi1, kerrDrag(u1) * h, t);
+      float sc = sin(ca), cc = cos(ca);
+      at = vec2(cc * at.x - sc * at.y, sc * at.x + cc * at.y);
+      if (crossDisk(hermite(u, du * h, u1, du1 * h, t), at, -kL, e)) return 0;
     }
     if (u1 >= uPlus) return 0;
     if (u1 <= 0.0) {
@@ -199,6 +211,7 @@ int traceKerr(vec3 p, vec3 d, out vec3 dir) {
       dir = vec3(cc * me.x - sc * me.y, sc * me.x + cc * me.y, me.z);
       return 1;
     }
+    raySweep += h * length(dm);
     u = u1;
     du = du1;
     m = m1;
@@ -208,17 +221,39 @@ int traceKerr(vec3 p, vec3 d, out vec3 dir) {
   return 0;
 }
 
-void main() {
-  vec2 ndc = gl_FragCoord.xy / u_resolution * 2.0 - 1.0;
+// The light seen at a point of the image, and the disk's share of it. Uses the
+// soft saturation 1 − exp(−1.4 light), which bloom.ts relies on.
+vec4 shade(vec2 pixel, out vec3 s, out int fate) {
+  vec2 ndc = pixel / u_resolution * 2.0 - 1.0;
   vec3 d = normalize(u_rayBasis * vec3(ndc, 1.0));
-  vec3 s;
-  int fate = u_kerr ? traceKerr(u_eye, d, s) : trace(u_eye, d, s);
-  if (u_raw != 0) {
-    outColor = u_raw == 1 ? vec4(s, float(fate)) : diskFirstHit;
-    return;
-  }
+  diskLight = vec3(0.0);
+  diskThrough = 1.0;
+  diskFirstHit = vec4(0.0);
+  planeCrossings = 0;
+  fate = u_kerr ? traceKerr(u_eye, d, s) : trace(u_eye, d, s);
+  if (u_raw != 0) return vec4(0.0);
   vec3 col = diskLight;
   if (fate == 1) col += diskThrough * sky(s, u_pixelAngle);
-  // Soft saturation.
-  outColor = vec4(1.0 - exp(-col * 1.4), 1.0);
+  return vec4(1.0 - exp(-col * 1.4), 1.0 - diskThrough);
+}
+
+void main() {
+  vec3 s;
+  int fate;
+  vec4 sum = vec4(0.0);
+  float n = 0.0;
+  // The pixel's center, then, where the disk's images get very thin, four more around it.
+  vec2 offset = vec2(0.0);
+  for (int i = 0; i < 5; i++) {
+    sum += shade(gl_FragCoord.xy + offset, s, fate);
+    offset = i == 0 ? vec2(0.125, 0.375) : vec2(-offset.y, offset.x);
+    n += 1.0;
+    if (u_raw != 0) {
+      outColor = u_raw == 1 ? vec4(s, float(fate)) : diskFirstHit;
+      return;
+    }
+    if (i == 0 && (!u_disk || raySweep < SWEEP_FINE)) break;
+  }
+  // Alpha is only read by bloom.ts; the lens draws over opaque black.
+  outColor = sum / n;
 }

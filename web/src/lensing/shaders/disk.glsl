@@ -3,6 +3,8 @@
 // out to u_diskOut, each point glowing as a blackbody. crates/physics/src/disk.rs
 // documents the physics; disk.ts fills the two tables.
 
+#define STREAK_CONTRAST 0.2
+
 uniform float u_spin;            // a/M, in [0, 1)
 uniform bool u_disk;             // draw the disk
 uniform float u_diskIn;          // inner edge (ISCO), M
@@ -13,6 +15,9 @@ uniform sampler2D u_blackbody;   // (linear RGB with largest channel 1, ln of it
 uniform vec2 u_blackbodyRange;   // ln T at the table's ends
 uniform float u_diskPeakT;       // displayed peak temperature at spin 0, K
 uniform float u_diskExposure;
+uniform vec2 u_streakAge;        // time since each of the two streak patterns was laid down, M
+uniform vec2 u_streakSeed;
+uniform vec2 u_streakWeight;
 
 // What the ray has picked up: light so far, and the share of what lies behind that still shows.
 vec3 diskLight = vec3(0.0);
@@ -37,9 +42,37 @@ float diskRedshift(float r, float l, float eCam) {
   return 1.0 / (eCam * ut * (1.0 - omega * l));
 }
 
+// Streaks in the gas (decoration, not a simulation): noise drawn out along the
+// orbits and carried around at the orbital speed Ω(r), so the inner gas laps
+// the outer and shears the pattern into trailing spirals. Two patterns fade in
+// and out in turn, each replaced before it winds up too tightly. `e` is the
+// unit vector toward the gas; the result averages 0, with a spread of about 0.3.
+float diskStreaks(float r, vec2 e) {
+  float lnR = log(r);
+  float omega = 1.0 / (pow(r, 1.5) + u_spin);
+  float sum = 0.0;
+  for (int k = 0; k < 2; k++) {
+    float turn = omega * u_streakAge[k] - 2.5 * lnR;
+    float cs = cos(turn), sn = sin(turn);
+    vec2 q = vec2(cs * e.x + sn * e.y, cs * e.y - sn * e.x);
+    float shear = 1.5 * omega * u_streakAge[k] + 2.5;  // radians per unit ln r
+    float around = 1.3, across = 7.0, amp = 1.0;
+    for (int i = 0; i < 3; i++) {
+      float n = valueNoise(vec3(q * around, lnR * across) + u_streakSeed[k] + 13.7 * float(i));
+      // Detail too fine to draw (wound up by the shear) blends away.
+      float fine = (across + around * shear) / 60.0;
+      sum += u_streakWeight[k] * amp * (2.0 * n - 1.0) / (1.0 + fine * fine);
+      around *= 1.9;
+      across *= 2.3;
+      amp *= 0.65;
+    }
+  }
+  return sum;
+}
+
 // Called where a ray crosses the plane at u = 1/r. Returns true once nothing
-// behind the disk shows through.
-bool crossDisk(float u, float l, float eCam) {
+// behind the disk shows through. `e` points toward the crossing (any length).
+bool crossDisk(float u, vec2 e, float l, float eCam) {
   int order = planeCrossings++;
   if (u * u_diskOut < 1.0 || u * u_diskIn > 1.0) return false;
   float r = 1.0 / u;
@@ -47,6 +80,7 @@ bool crossDisk(float u, float l, float eCam) {
   if (diskFirstHit.w == 0.0) diskFirstHit = vec4(r, g, float(order), 1.0);
   // A blackbody at T seen with frequency ratio g is a blackbody at gT.
   float t = g * lookup(u_diskTemp, sqrt((r - u_diskIn) / u_diskSpan)).r;
+  t *= 1.0 + STREAK_CONTRAST * diskStreaks(r, normalize(e));
   float lnT = log(max(t * u_diskPeakT, 1.0));
   vec2 range = u_blackbodyRange;
   vec4 bb = lookup(u_blackbody, (lnT - range.x) / (range.y - range.x));
