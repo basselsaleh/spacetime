@@ -15,19 +15,33 @@
         <label class="row">Distance <input id="distance" type="range" min="0" max="1000" step="1" /><span id="distance-value"></span></label>
         <label class="row">Field of view <input id="fov" type="range" min="20" max="140" step="1" /><span id="fov-value"></span></label>
         <label class="row">Spin <input id="spin" type="range" min="0" max="998" step="1" /><span id="spin-value"></span></label>
+        <label class="check"><input id="disk" type="checkbox" /> Accretion disk</label>
         <div id="shadow-info"></div>
         <details id="about">
           <summary>About this view</summary>
           <p>
-            A black hole in front of a made-up sky of stars, a galactic band and a few galaxies.
+            A black hole with a glowing disk of gas around it, in front of a made-up sky of stars, a galactic band and a few galaxies.
             It can spin (the Kerr solution), about the vertical axis. Every pixel's light ray is traced backwards from the camera
             through the curved spacetime, exactly: if it falls into the hole the pixel is black (the
-            shadow); otherwise it shows the part of the sky the ray reaches.
+            shadow); otherwise it shows the gas or the part of the sky the ray reaches.
           </p>
           <p>
             Everything you see follows from that: the shadow, about 2.6 times the horizon's size; the
             Einstein ring when a galaxy lies right behind the hole; second, fainter images of the whole
             sky squeezed into a thin ring at the shadow's edge; and the distortion of the sky as you move.
+          </p>
+          <p>
+            The disk is flat. The arch over the shadow is its far side, seen because light from it
+            bends over the hole; the arc below is its underside, and the thin line at the shadow's edge is
+            light that went around the hole. The gas orbits at up to half the speed of light (faster with
+            spin), so the side coming toward you looks brighter and bluer, the other side dimmer and redder.
+          </p>
+          <p>
+            The disk ends at the last stable orbit, 6 M without spin; inside it, gas falls straight in.
+            Spin moves that edge inward, where the gas is hotter. The pattern of temperatures is computed,
+            but the overall temperature is chosen to show the colors (real disks can glow mostly in
+            X-rays), and the contrast is reduced to fit a screen. The streaks are decoration, but they move as
+            the gas would, faster closer in; the soft glow is glare, as in a camera.
           </p>
           <p>
             Spin it up (a/M, up to 0.998, about the most an astrophysical black hole can reach) and the

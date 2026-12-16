@@ -1,6 +1,7 @@
 // Black hole lensing: traces each pixel's light ray backwards from the camera
 // through the Kerr spacetime (M = 1, spin u_spin along +z) and shows the sky
-// where it ends up, or black if it falls in. sky.glsl is prepended to this.
+// where it ends up, or black if it falls in, behind whatever part of the
+// accretion disk it meets on the way. sky.glsl and disk.glsl come before this.
 //
 // Pixel directions are taken in the camera's local frame, with axes along the
 // coordinate directions (r̂, θ̂, φ̂ of the flat map of Boyer–Lindquist
@@ -25,13 +26,13 @@ out vec4 outColor;
 
 #define MAX_STEPS 1000
 #define B_CRIT 5.196152422706632
+#define PI 3.141592653589793
 
 uniform vec3 u_eye;           // camera position, M
 uniform mat3 u_rayBasis;      // see common/rays.ts
 uniform vec2 u_resolution;    // render-target pixels
 uniform float u_pixelAngle;   // angular size of one render-target pixel, rad
-uniform bool u_raw;           // self-test: output (sky direction, escaped)
-uniform float u_spin;         // a/M, in [0, 1)
+uniform int u_raw;            // self-test output: 1 = (sky direction, escaped), 2 = diskFirstHit
 uniform bool u_kerr;          // use traceKerr (always when u_spin > 0)
 
 // Root in [0, 1] of the cubic Hermite interpolant (values p0 > 0 ≥ p1, step-scaled slopes m0, m1).
@@ -47,10 +48,20 @@ float hermiteRoot(float p0, float m0, float p1, float m1) {
   return s;
 }
 
+// Angle the last ray swept around the hole. Past SWEEP_FINE the images are
+// squeezed thinner than a pixel, and main() takes more samples.
+float raySweep;
+#define SWEEP_FINE (1.6 * PI)
+
 float acc(float u) { return 3.0 * u * u - u; }
 
-// 1: escaped, with the sky direction in `dir`; 0: captured (or unresolved
-// after MAX_STEPS, which only happens on the photon ring).
+float hermite(float p0, float m0, float p1, float m1, float s) {
+  float s2 = s * s, s3 = s2 * s;
+  return (2.0 * s3 - 3.0 * s2 + 1.0) * p0 + (s3 - 2.0 * s2 + s) * m0 + (3.0 * s2 - 2.0 * s3) * p1 + (s3 - s2) * m1;
+}
+
+// 1: escaped, with the sky direction in `dir`; 0: captured, stopped by the
+// disk, or unresolved after MAX_STEPS (which only happens on the photon ring).
 int trace(vec3 p, vec3 d, out vec3 dir) {
   dir = vec3(0.0);
   float r0 = length(p);
@@ -65,9 +76,17 @@ int trace(vec3 p, vec3 d, out vec3 dir) {
   vec3 t = tang / s;
   float u = 1.0 / r0;
   float g = sqrt(1.0 - 2.0 * u);
-  if (c < 0.0 && r0 * s / g < B_CRIT) return 0;  // inside the shadow
+  float b = r0 * s / g;
+  if (!u_disk && c < 0.0 && b < B_CRIT) return 0;  // inside the shadow
+  // The ray's plane meets the disk's at this φ and every π after. The arriving
+  // photon runs the ray backwards, so its angular momentum is −b (n̂ × t̂)_z.
+  float phiDisk = atan(-n.z, t.z);
+  if (phiDisk <= 0.0) phiDisk += PI;
+  if (!u_disk) phiDisk = 1e9;
+  float lz = -b * (n.x * t.y - n.y * t.x);
   float du = -u * g * c / s;
   float phi = 0.0;
+  raySweep = 0.0;
   for (int i = 0; i < MAX_STEPS; i++) {
     // Step in φ: 0.02 normally, smaller when u is heading quickly to 0 (near-radial rays).
     float h = clamp(0.5 * u / max(abs(du), 1e-6), 0.002, 0.02);
@@ -77,6 +96,10 @@ int trace(vec3 p, vec3 d, out vec3 dir) {
     float k4u = du + h * k3v, k4v = acc(u + h * k3u);
     float u1 = u + h / 6.0 * (k1u + 2.0 * k2u + 2.0 * k3u + k4u);
     float du1 = du + h / 6.0 * (k1v + 2.0 * k2v + 2.0 * k3v + k4v);
+    if (phi + h >= phiDisk) {
+      if (crossDisk(hermite(u, du * h, u1, du1 * h, (phiDisk - phi) / h), cos(phiDisk) * n.xy + sin(phiDisk) * t.xy, lz, g)) return 0;
+      phiDisk += PI;
+    }
     if (u1 >= 0.5) return 0;
     if (u1 <= 0.0) {
       float pe = phi + h * hermiteRoot(u, du * h, u1, du1 * h);
@@ -86,6 +109,7 @@ int trace(vec3 p, vec3 d, out vec3 dir) {
     u = u1;
     du = du1;
     phi += h;
+    raySweep = phi;
   }
   return 0;
 }
@@ -146,6 +170,7 @@ int traceKerr(vec3 p, vec3 d, out vec3 dir) {
   vec3 m = er;
   vec3 dm = pth * eth + lOverSin * eph;
   float chi = 0.0;
+  raySweep = 0.0;
   float uPlus = 1.0 / (1.0 + sqrt(1.0 - s * s));
   for (int i = 0; i < MAX_STEPS; i++) {
     float rate = max(length(dm), 1.0);
@@ -165,6 +190,15 @@ int traceKerr(vec3 p, vec3 d, out vec3 dir) {
     vec3 m1 = m + w * (k1m + 2.0 * k2m + 2.0 * k3m + k4m);
     vec3 dm1 = dm + w * (k1dm + 2.0 * k2dm + 2.0 * k3dm + k4dm);
     float chi1 = chi + w * (k1chi + 2.0 * k2chi + 2.0 * k3chi + k4chi);
+    if (u_disk && (m.z > 0.0) != (m1.z > 0.0)) {
+      float sgn = m.z > 0.0 ? 1.0 : -1.0;
+      float t = hermiteRoot(sgn * m.z, sgn * dm.z * h, sgn * m1.z, sgn * dm1.z * h);
+      vec2 at = vec2(hermite(m.x, dm.x * h, m1.x, dm1.x * h, t), hermite(m.y, dm.y * h, m1.y, dm1.y * h, t));
+      float ca = hermite(chi, psi * h, chi1, kerrDrag(u1) * h, t);
+      float sc = sin(ca), cc = cos(ca);
+      at = vec2(cc * at.x - sc * at.y, sc * at.x + cc * at.y);
+      if (crossDisk(hermite(u, du * h, u1, du1 * h, t), at, -kL, e)) return 0;
+    }
     if (u1 >= uPlus) return 0;
     if (u1 <= 0.0) {
       float t = hermiteRoot(u, du * h, u1, du1 * h);
@@ -177,6 +211,7 @@ int traceKerr(vec3 p, vec3 d, out vec3 dir) {
       dir = vec3(cc * me.x - sc * me.y, sc * me.x + cc * me.y, me.z);
       return 1;
     }
+    raySweep += h * length(dm);
     u = u1;
     du = du1;
     m = m1;
@@ -186,15 +221,39 @@ int traceKerr(vec3 p, vec3 d, out vec3 dir) {
   return 0;
 }
 
-void main() {
-  vec2 ndc = gl_FragCoord.xy / u_resolution * 2.0 - 1.0;
+// The light seen at a point of the image, and the disk's share of it. Uses the
+// soft saturation 1 − exp(−1.4 light), which bloom.ts relies on.
+vec4 shade(vec2 pixel, out vec3 s, out int fate) {
+  vec2 ndc = pixel / u_resolution * 2.0 - 1.0;
   vec3 d = normalize(u_rayBasis * vec3(ndc, 1.0));
+  diskLight = vec3(0.0);
+  diskThrough = 1.0;
+  diskFirstHit = vec4(0.0);
+  planeCrossings = 0;
+  fate = u_kerr ? traceKerr(u_eye, d, s) : trace(u_eye, d, s);
+  if (u_raw != 0) return vec4(0.0);
+  vec3 col = diskLight;
+  if (fate == 1) col += diskThrough * sky(s, u_pixelAngle);
+  return vec4(1.0 - exp(-col * 1.4), 1.0 - diskThrough);
+}
+
+void main() {
   vec3 s;
-  int fate = u_kerr ? traceKerr(u_eye, d, s) : trace(u_eye, d, s);
-  if (u_raw) {
-    outColor = vec4(s, float(fate));
-    return;
+  int fate;
+  vec4 sum = vec4(0.0);
+  float n = 0.0;
+  // The pixel's center, then, where the disk's images get very thin, four more around it.
+  vec2 offset = vec2(0.0);
+  for (int i = 0; i < 5; i++) {
+    sum += shade(gl_FragCoord.xy + offset, s, fate);
+    offset = i == 0 ? vec2(0.125, 0.375) : vec2(-offset.y, offset.x);
+    n += 1.0;
+    if (u_raw != 0) {
+      outColor = u_raw == 1 ? vec4(s, float(fate)) : diskFirstHit;
+      return;
+    }
+    if (i == 0 && (!u_disk || raySweep < SWEEP_FINE)) break;
   }
-  vec3 col = fate == 1 ? sky(s, u_pixelAngle) : vec3(0.0);
-  outColor = vec4(col, 1.0);
+  // Alpha is only read by bloom.ts; the lens draws over opaque black.
+  outColor = sum / n;
 }

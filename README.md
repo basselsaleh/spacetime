@@ -30,13 +30,16 @@ and how light and matter are deflected passing through it.
 ## Black hole lensing
 
 <p align="center">
-  <img src="docs/images/lensing.jpg" width="400" alt="A black hole's shadow and Einstein ring against a field of stars" />
+  <img src="docs/images/lensing.jpg" width="400" alt="A glowing accretion disk bent into an arch over a black hole's shadow, inside an Einstein ring" />
 </p>
 
-A black hole in front of a sky of stars and galaxies. Every pixel's light ray is traced exactly
-through the curved spacetime around the hole, so the shadow, the photon ring, the Einstein ring
-and the doubled images of the sky all appear on their own. Drag to orbit, scroll to fly closer.
+A black hole and its glowing disk of gas, in front of a sky of stars and galaxies. Every pixel's
+light ray is traced exactly through the curved spacetime around the hole, so the shadow, the photon
+ring, the Einstein ring and the doubled images of the sky all appear on their own. Drag to orbit,
+scroll to fly closer.
 
+- **Accretion disk:** light bending over the hole lifts the disk's far side into an arch above the
+  shadow, and the side rushing toward you shines brighter and bluer. Switch it off to see the bare sky.
 - **Spin it:** turn up the hole's spin (up to a/M = 0.998) and watch the shadow shift and
   flatten on the side turning toward you, while frame dragging twists the sky around it. The
   spin goes in the URL (`?a=0.9`) so you can share the view.

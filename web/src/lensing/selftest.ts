@@ -2,11 +2,13 @@
 // for every pixel of a few views: at spin 0 the exact quadrature
 // (crates/physics/src/geodesic.rs), with spin the fine-step Mino-time tracer
 // (crates/physics/src/kerr.rs, itself checked against a Kerr–Schild
-// Hamiltonian integration). ?lensbench: GPU time of the pass at a few
+// Hamiltonian integration); and where rays meet the accretion disk, and the
+// redshift there, against crates/physics/src/disk.rs. ?lensbench: GPU time of the pass at a few
 // resolutions and spins.
 
 import * as THREE from "three";
 import { rayMatrix } from "../common/rays";
+import { DISK_R_MAX, isco, temperature } from "./disk";
 import type { Lens } from "./lens";
 import { shadowEdge, shadowExtent } from "./shadow";
 
@@ -63,6 +65,18 @@ const VIEWS: View[] = [
   ]),
 ];
 
+const DISK_OUTER = 20;
+// A ray that meets the plane this close (relatively) to the disk's edge can hit it on one side of
+// rounding and miss on the other.
+const DISK_EDGE_BAND = 1e-3;
+const DISK_VIEWS: View[] = [
+  { eye: [0, -20, 3], fov: 60 },
+  { eye: at(40, 20), fov: 60 },
+  { eye: at(40, 80), fov: 60 },
+  { eye: at(40, 100), fov: 60 }, // from below
+  { eye: at(8, 60), fov: 100 }, // above the disk, inside its outer edge
+].flatMap((v) => [v, { ...v, kerr: true }, { ...v, spin: 0.5 }, { ...v, spin: 0.998 }] as View[]);
+
 function camera(v: View, aspect: number): THREE.PerspectiveCamera {
   const c = new THREE.PerspectiveCamera(v.fov, aspect, 0.1, 1e4);
   c.up.set(...(v.up ?? [0, 0, 1]));
@@ -81,6 +95,77 @@ export interface LensSelfTest {
   mismatches: number;
   /** Largest difference (rad) between the readout's shadow size (shadow.ts) and the Rust edge's. */
   readoutError: number;
+  disk: DiskSelfTest;
+}
+
+export interface DiskSelfTest {
+  /** Largest error in the radius hit (relative) or the redshift factor. */
+  worst: number;
+  hits: number;
+  /** Of those, hits after the ray crossed the disk's plane elsewhere (bent light). */
+  lensed: number;
+  mismatches: number;
+  /** Largest difference between the temperature profile (disk.ts) and the Rust one. */
+  temperatureError: number;
+}
+
+/** The directions of the rays the shader builds (pixel centers; row 0 at the bottom). */
+function pixelDirections(cam: THREE.PerspectiveCamera): Float64Array {
+  const basis = rayMatrix(cam);
+  const dirs = new Float64Array(W * H * 3);
+  for (let py = 0; py < H; py++) {
+    for (let px = 0; px < W; px++) {
+      const d = new THREE.Vector3(((px + 0.5) / W) * 2 - 1, ((py + 0.5) / H) * 2 - 1, 1).applyMatrix3(basis).normalize();
+      dirs.set([d.x, d.y, d.z], 3 * (py * W + px));
+    }
+  }
+  return dirs;
+}
+
+type Wasm = typeof import("../wasm/spacetime_wasm.js");
+
+function diskSelfTest(renderer: THREE.WebGLRenderer, lens: Lens, wasm: Wasm): DiskSelfTest {
+  const out: DiskSelfTest = { worst: 0, hits: 0, lensed: 0, mismatches: 0, temperatureError: 0 };
+  const outer = lens.diskOuter;
+  lens.diskOuter = DISK_OUTER;
+  for (const v of DISK_VIEWS) {
+    const spin = v.spin ?? 0;
+    const cam = camera(v, W / H);
+    lens.spin = spin;
+    lens.forceKerr = v.kerr ?? false;
+    const gpu = lens.renderRaw(renderer, cam, W, H, "disk");
+    const dirs = pixelDirections(cam);
+    const eye = Float64Array.from(v.eye);
+    const cpu = wasm.lensDiskHits(eye, spin, DISK_OUTER, dirs);
+    const nearCritical = spin > 0 ? nearEdge(wasm.lensShadowEdge(eye, spin, EDGE_POINTS), v.eye) : nearBCrit(v.eye);
+    const rIn = isco(spin);
+    const atEdge = (r: number) =>
+      r > 0 && Math.min(Math.abs(r / rIn - 1), Math.abs(r / DISK_OUTER - 1)) < DISK_EDGE_BAND;
+    for (let k = 0; k < W * H; k++) {
+      if (nearCritical(dirs[3 * k], dirs[3 * k + 1], dirs[3 * k + 2])) continue;
+      const [gr, gg, gOrder, gHit] = gpu.subarray(4 * k, 4 * k + 4);
+      const [cr, cg, cOrder, cHit] = cpu.subarray(4 * k, 4 * k + 4);
+      if (atEdge(gr) || atEdge(cr)) continue;
+      if (gHit !== cHit || gOrder !== cOrder) {
+        out.mismatches++;
+        continue;
+      }
+      if (!cHit) continue;
+      out.hits++;
+      if (cOrder > 0) out.lensed++;
+      out.worst = Math.max(out.worst, Math.abs(gr / cr - 1), Math.abs(gg - cg));
+    }
+  }
+  lens.spin = 0;
+  lens.forceKerr = false;
+  lens.diskOuter = outer;
+  for (const a of [0, 0.5, 0.998]) {
+    const radii = Float64Array.from({ length: 200 }, (_, i) => isco(a) + ((DISK_R_MAX - isco(a)) * (i + 1)) / 200);
+    const rust = wasm.diskTemperatures(a, radii);
+    radii.forEach((r, i) => (out.temperatureError = Math.max(out.temperatureError, Math.abs(temperature(a, r) - rust[i]))));
+    out.temperatureError = Math.max(out.temperatureError, Math.abs(isco(a) - wasm.diskInnerRadius(a)));
+  }
+  return out;
 }
 
 /** Shadow width and height from shadow.ts vs from the Rust edge, for the views with spin. */
@@ -112,18 +197,10 @@ export async function runLensSelfTest(renderer: THREE.WebGLRenderer, lens: Lens)
     const cam = camera(v, W / H);
     lens.spin = v.spin ?? 0;
     lens.forceKerr = v.kerr ?? false;
-    const gpu = lens.renderRaw(renderer, cam, W, H);
+    const gpu = lens.renderRaw(renderer, cam, W, H, "sky");
     lens.spin = 0;
     lens.forceKerr = false;
-    // The same rays the shader builds (pixel centers; row 0 at the bottom).
-    const basis = rayMatrix(cam);
-    const dirs = new Float64Array(W * H * 3);
-    for (let py = 0; py < H; py++) {
-      for (let px = 0; px < W; px++) {
-        const d = new THREE.Vector3(((px + 0.5) / W) * 2 - 1, ((py + 0.5) / H) * 2 - 1, 1).applyMatrix3(basis).normalize();
-        dirs.set([d.x, d.y, d.z], 3 * (py * W + px));
-      }
-    }
+    const dirs = pixelDirections(cam);
     const spin = v.spin ?? 0;
     const eyeArr = Float64Array.from(v.eye);
     const cpu = spin > 0 ? wasm.lensKerrEscapeDirections(eyeArr, spin, dirs) : wasm.lensEscapeDirections(eyeArr, dirs);
@@ -151,16 +228,19 @@ export async function runLensSelfTest(renderer: THREE.WebGLRenderer, lens: Lens)
     worst = Math.max(worst, viewWorst);
   }
   const readout = readoutError(wasm);
+  const disk = diskSelfTest(renderer, lens, wasm);
+  const diskPass = disk.mismatches === 0 && disk.lensed > 0 && disk.worst < TOLERANCE && disk.temperatureError < 1e-6;
   return {
     // The edge's ends (where the photons' polar motion vanishes) take a square root of a
     // number near zero, so rounding (1e-16) shows up as ~1e-8 rad; the readout shows 0.1°.
-    pass: mismatches === 0 && rays > 0 && worst < TOLERANCE && readout < 1e-7,
+    pass: mismatches === 0 && rays > 0 && worst < TOLERANCE && readout < 1e-7 && diskPass,
     worst,
     perView,
     rays,
     skipped,
     mismatches,
     readoutError: readout,
+    disk,
   };
 }
 
@@ -201,15 +281,18 @@ export function runLensBenchmark(renderer: THREE.WebGLRenderer, lens: Lens, cssW
   const px = new Uint8Array(4);
   lens.pass.fixedScale = true;
   const out: string[] = [];
-  const cases = [
+  const cases: { label: string; spin: number; kerr: boolean; disk?: boolean }[] = [
     { label: "a=0 planar", spin: 0, kerr: false },
     { label: "a=0 Kerr", spin: 0, kerr: true },
     { label: "a=0.5", spin: 0.5, kerr: false },
     { label: "a=0.998", spin: 0.998, kerr: false },
+    { label: "a=0 disk", spin: 0, kerr: false, disk: true },
+    { label: "a=0.998 disk", spin: 0.998, kerr: false, disk: true },
   ];
   for (const c of cases) {
     lens.spin = c.spin;
     lens.forceKerr = c.kerr;
+    lens.disk = c.disk ?? false;
     const times: string[] = [];
     for (const scale of [0.5, 1, 2]) {
       lens.pass.scale = scale;

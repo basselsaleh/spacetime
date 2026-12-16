@@ -338,6 +338,26 @@ fn rk4<F: Float>(st: &MinoStart<F>, y: &MinoState<F>, h: F) -> MinoState<F> {
 /// `a`, by RK4 in Mino time in arithmetic `F` (f64 for references, f32 to
 /// mimic the GPU). Mirrors the GPU shader.
 pub fn trace_mino<F: Float>(cam: [f64; 3], a: f64, dir: [f64; 3], steps: &Steps) -> Trace {
+    trace_mino_visit::<F>(cam, a, dir, steps, |_| false)
+}
+
+/// Where a ray crosses the equatorial plane: BL radius and azimuth.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Crossing {
+    pub r: f64,
+    pub phi: f64,
+}
+
+/// [`trace_mino`], calling `visit` at each crossing of the equatorial plane
+/// (z = 0, located by cubic Hermite interpolation) in the order the traced-back
+/// ray meets them. The trace stops, with no fate, once `visit` returns true.
+pub fn trace_mino_visit<F: Float>(
+    cam: [f64; 3],
+    a: f64,
+    dir: [f64; 3],
+    steps: &Steps,
+    mut visit: impl FnMut(Crossing) -> bool,
+) -> Trace {
     let st = mino_start(cam.map(c::<F>), c::<F>(-a), dir.map(c::<F>));
     let u_plus = c::<F>(1.0 / horizon_radius(a));
     let (eps, floor) = (c::<F>(steps.eps), c::<F>(steps.floor));
@@ -364,6 +384,27 @@ pub fn trace_mino<F: Float>(cam: [f64; 3], a: f64, dir: [f64; 3], steps: &Steps)
             .min(eps / rate.max(psi.abs()))
             .max(floor / rate);
         let y1 = rk4(&st, &y, h);
+        if (y[4] > F::zero()) != (y1[4] > F::zero()) {
+            let sign = if y[4] > F::zero() { h } else { -h };
+            let one = sign / h;
+            let t = hermite_root(one * y[4], sign * y[7], one * y1[4], sign * y1[7]);
+            let u = hermite(y[0], y[1] * h, y1[0], y1[1] * h, t);
+            if u > F::zero() && u < u_plus {
+                let x = hermite(y[2], y[5] * h, y1[2], y1[5] * h, t);
+                let yy = hermite(y[3], y[6] * h, y1[3], y1[6] * h, t);
+                let chi = hermite(y[8], psi * h, y1[8], frame_drag(&st, y1[0]) * h, t);
+                let crossing = Crossing {
+                    r: (F::one() / u).to_f64().unwrap(),
+                    phi: (yy.atan2(x) + chi).to_f64().unwrap(),
+                };
+                if visit(crossing) {
+                    return Trace {
+                        fate: None,
+                        steps: i + 1,
+                    };
+                }
+            }
+        }
         if y1[0] >= u_plus {
             return Trace {
                 fate: Some(Fate::Captured),
@@ -744,6 +785,41 @@ pub fn trace_ks(cam: [f64; 3], a: f64, dir: [f64; 3], tol: f64) -> Trace {
     let s = -a;
     let (y, e) = ks_start(cam, s, dir);
     ks_integrate(s, e, y, tol, 1e7, 2_000_000, |_| {})
+}
+
+/// Every crossing of the equatorial plane along a [`trace_ks`] ray, in order.
+/// Each is located by Newton's method on an RK4 substep.
+pub fn ks_crossings(cam: [f64; 3], a: f64, dir: [f64; 3], tol: f64) -> Vec<Crossing> {
+    let s = -a;
+    let (start, e) = ks_start(cam, s, dir);
+    let r_plus = horizon_radius(a);
+    let mut prev = start;
+    let mut out = Vec::new();
+    let substep = |y: &KsState, h: f64| -> KsState {
+        let add = |k: &KsState, w: f64| -> KsState { std::array::from_fn(|i| y[i] + w * k[i]) };
+        let k1 = ks_rhs(s, e, y);
+        let k2 = ks_rhs(s, e, &add(&k1, 0.5 * h));
+        let k3 = ks_rhs(s, e, &add(&k2, 0.5 * h));
+        let k4 = ks_rhs(s, e, &add(&k3, h));
+        std::array::from_fn(|i| y[i] + h / 6.0 * (k1[i] + 2.0 * (k2[i] + k3[i]) + k4[i]))
+    };
+    ks_integrate(s, e, start, tol, 1e7, 2_000_000, |y| {
+        if (prev[2] > 0.0) != (y[2] > 0.0) {
+            let mut h = 0.0;
+            let mut at = prev;
+            for _ in 0..8 {
+                h -= at[2] / ks_rhs(s, e, &at)[2];
+                at = substep(&prev, h);
+            }
+            let r = ks_radius(s, [at[0], at[1], at[2]]);
+            if r > r_plus {
+                let phi = at[1].atan2(at[0]) - s.atan2(r) - ks_azimuth_offset(s, r);
+                out.push(Crossing { r, phi });
+            }
+        }
+        prev = *y;
+    });
+    out
 }
 
 /// The largest deviation of (H, E, L, Q) from their initial values along a
